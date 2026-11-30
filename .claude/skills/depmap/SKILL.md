@@ -5,7 +5,7 @@ description: >
   dependencies, expression, mutations, drug sensitivity, or cell line
   comparisons across cancer types. Supports DuckDB queries, Polars analysis,
   and publication-ready plotting.
-allowed-tools: Bash(uv run python *), Read, Grep, Glob
+allowed-tools: Bash(uv run python *), Read, Write, Grep, Glob
 argument-hint: "[question about DepMap data]"
 ---
 
@@ -82,7 +82,76 @@ names = data.collect_schema().names()
 col = gene if gene in names else next(c for c in names if c.startswith(f"{gene} ("))
 ```
 
-### 3. Common visualisations → plotting library
+**LazyFrame tips**:
+- Use `.collect_schema().names()` to inspect columns without loading data
+- Call `.collect()` only once, as late as possible — wide tables are large
+- Filter rows before collecting: `data.filter(pl.col("model_id").is_in(ids))`
+
+### 3. Common patterns
+
+#### Correlate dependency vs expression (or any two assays)
+
+```python
+import polars as pl
+from depmap_db import scan_gene_effects_wide, scan_gene_expression_wide, scan_models
+
+gene = "MASTL"
+
+dep = scan_gene_effects_wide().select(["model_id", gene]).rename({gene: "dependency"})
+expr = scan_gene_expression_wide().select(["model_id", gene]).rename({gene: "expression"})
+models = scan_models().select(["model_id", "oncotree_lineage"])
+
+df = dep.join(expr, on="model_id").join(models, on="model_id").collect()
+print(df.corr())  # or use scipy.stats.pearsonr / spearmanr
+```
+
+#### Multi-omics join (CRISPR + expression + mutation status)
+
+```python
+import polars as pl
+from depmap_db import (
+    scan_gene_effects_wide, scan_gene_expression_wide,
+    scan_model_gene_mutation_status, scan_models,
+)
+
+target = "TP53"
+gene_of_interest = "MASTL"
+
+dep = scan_gene_effects_wide().select(["model_id", gene_of_interest]).rename({gene_of_interest: "dependency"})
+expr = scan_gene_expression_wide().select(["model_id", gene_of_interest]).rename({gene_of_interest: "expression"})
+mut = (
+    scan_model_gene_mutation_status()
+    .filter(pl.col("hugo_symbol") == target)
+    .select(["model_id", "hugo_symbol"])
+    .with_columns(pl.lit(True).alias("mutant"))
+)
+models = scan_models().select(["model_id", "oncotree_lineage", "cell_line_name"])
+
+df = (
+    dep.join(expr, on="model_id")
+    .join(models, on="model_id")
+    .join(mut.select(["model_id", "mutant"]), on="model_id", how="left")
+    .with_columns(pl.col("mutant").fill_null(False))
+    .collect()
+)
+```
+
+#### Drug sensitivity by gene dependency/mutation
+
+```python
+from depmap_db import scan_drug_primary_long
+
+# scan_drug_primary_long is pre-joined: compound + target + model metadata
+df = scan_drug_primary_long().filter(
+    pl.col("compound_name") == "Navitoclax"
+).collect()
+# Key columns: model_id, broad_id, compound_name, viability, moa, target_text, oncotree_lineage
+```
+
+**PRISM join keys**: `broad_id` is the stable compound identifier across all drug tables.
+`screen_id` links to `drug_screens`. Use `compound_name` only for display.
+
+### 4. Common visualisations → plotting library
 
 For standard analysis patterns, use the built-in plotting functions which
 produce publication-ready figures with the lab style sheet.
@@ -96,7 +165,7 @@ from depmap_db.plots import lineage_analysis, mutation_analysis
 ```python
 from depmap_db.plots import lineage_analysis
 fig = lineage_analysis("MASTL", assay="dependency")   # or assay="expression"
-fig.savefig("mastl_dependency_by_lineage.png", dpi=300)
+fig.savefig("reports/mastl_dependency_by_lineage.png", dpi=300)
 ```
 
 **Mutation-stratified comparison** (WT vs mutant box + strip with Mann-Whitney U):
@@ -147,7 +216,7 @@ parsing `molecular_consequence`:
 ## Output guidelines
 
 - Write Python scripts and run with `uv run python script.py`
-- Save figures to `reports/` directory as PNG (300 DPI)
+- Save figures to `reports/` — create it first: `import os; os.makedirs("reports", exist_ok=True)`
 - When showing data, print concise summaries — not raw DataFrames with thousands of rows
 - Always report sample sizes (n) when making comparisons
 - For statistical tests, report the test used, p-value, and effect size where appropriate
