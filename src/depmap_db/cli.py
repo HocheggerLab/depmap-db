@@ -11,6 +11,8 @@ from rich.console import Console
 from rich.panel import Panel
 from rich.table import Table
 
+from depmap_db.duckdb_compat import fetch_one, fetch_row
+
 from .config import get_logger, get_settings, reload_settings
 from .database import create_tables, get_current_schema_version, get_db_manager
 from .database.connection import reset_db_manager
@@ -435,7 +437,7 @@ Size: {db_size:,} bytes"""
                     count_result = db_manager.execute(
                         f"SELECT COUNT(*) FROM {table_name}"
                     )
-                    row_count = count_result.fetchone()[0]
+                    row_count = fetch_row(count_result)[0]
                     table_info.add_row(table_name, f"{row_count:,}")
                 except (OSError, RuntimeError):
                     table_info.add_row(table_name, "Error")
@@ -445,8 +447,9 @@ Size: {db_size:,} bytes"""
             console.print("[yellow]No tables found[/yellow]")
 
         if db_manager.table_exists("protein_features"):
-            protein_stats = db_manager.execute(
-                """
+            protein_stats = fetch_one(
+                db_manager.execute(
+                    """
                 SELECT
                     COUNT(*) AS protein_count,
                     COUNT(*) FILTER (WHERE gene_symbol IS NOT NULL) AS mapped_gene_symbols,
@@ -455,7 +458,8 @@ Size: {db_size:,} bytes"""
                 FROM protein_features
                 WHERE source_dataset = 'ProteomicsMSGygi'
                 """
-            ).fetchone()
+                )
+            )
             if protein_stats and int(protein_stats[0]) > 0:
                 console.print(
                     Panel(

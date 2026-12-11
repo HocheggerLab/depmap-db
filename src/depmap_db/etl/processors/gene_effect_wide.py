@@ -5,6 +5,8 @@ from typing import Any
 
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_row
+
 from .base import BaseProcessor, ProcessingResult
 
 
@@ -240,7 +242,7 @@ class GeneEffectWideProcessor(BaseProcessor):
             result = self.db_manager.execute(
                 f"SELECT COUNT(*) FROM {table_name}"
             )
-            model_count = result.fetchone()[0]
+            model_count = fetch_row(result)[0]
 
             # Get column count (excluding model_id and created_at)
             columns_result = self.db_manager.execute(f"DESCRIBE {table_name}")
@@ -265,7 +267,7 @@ class GeneEffectWideProcessor(BaseProcessor):
                 stats_result = self.db_manager.execute(
                     f"SELECT {stats_columns} FROM {table_name}"
                 )
-                stats_row = stats_result.fetchone()
+                stats_row = fetch_row(stats_result)
                 sample_stats: dict[str, dict[str, float]] = {}
                 for i, gene in enumerate(sample_genes):
                     sample_stats[gene] = {

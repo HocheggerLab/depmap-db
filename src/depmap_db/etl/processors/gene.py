@@ -4,6 +4,8 @@ from typing import Any
 
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_row
+
 from .base import BaseProcessor
 
 
@@ -295,7 +297,7 @@ class GeneProcessor(BaseProcessor):
             """
 
             result = self.db_manager.execute(stats_query)
-            row = result.fetchone()
+            row = fetch_row(result)
 
             return {
                 "total_genes": row[0],

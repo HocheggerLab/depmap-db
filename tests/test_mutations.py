@@ -14,6 +14,7 @@ from depmap_db.database import (
     get_db_manager,
     reset_db_manager,
 )
+from depmap_db.duckdb_compat import fetch_one, fetch_row
 from depmap_db.etl.processors import MutationsProcessor
 
 
@@ -109,7 +110,7 @@ def test_mutations_processor_basic(setup_test_db: None) -> None:
         mutations_result = db_manager.execute(
             "SELECT COUNT(*) FROM mutations"
         )
-        assert mutations_result.fetchone()[0] == 3
+        assert fetch_row(mutations_result)[0] == 3
 
         # Check specific mutation fields
         mutation_check = db_manager.execute(
@@ -120,7 +121,7 @@ def test_mutations_processor_basic(setup_test_db: None) -> None:
             WHERE hugo_symbol = 'TP53'
         """
         )
-        row = mutation_check.fetchone()
+        row = fetch_one(mutation_check)
         assert row[0] == "TP53"
         assert row[1] is True  # likely_lof
         assert row[2] is False  # hotspot
@@ -132,7 +133,7 @@ def test_mutations_processor_basic(setup_test_db: None) -> None:
             "SELECT COUNT(*) FROM model_gene_mutation_status"
         )
         # Should have 3 unique model-gene pairs
-        assert status_result.fetchone()[0] == 3
+        assert fetch_row(status_result)[0] == 3
 
         # Check aggregated flags for TP53 in ACH-000002
         status_check = db_manager.execute(
@@ -143,7 +144,7 @@ def test_mutations_processor_basic(setup_test_db: None) -> None:
             WHERE model_id = 'ACH-000002' AND gene_symbol = 'TP53'
         """
         )
-        row = status_check.fetchone()
+        row = fetch_one(status_check)
         assert row[0] == 1  # mutation_count
         assert row[1] is True  # has_likely_lof
         assert row[2] is False  # has_hotspot
@@ -158,7 +159,7 @@ def test_mutations_processor_basic(setup_test_db: None) -> None:
             WHERE model_id = 'ACH-000001' AND gene_symbol = 'GENE2'
         """
         )
-        row2 = status_check2.fetchone()
+        row2 = fetch_one(status_check2)
         assert row2[0] is True  # has_hotspot
 
 
@@ -199,7 +200,7 @@ def test_mutations_processor_aggregation(setup_test_db: None) -> None:
             WHERE model_id = 'ACH-000001' AND gene_symbol = 'TP53'
         """
         )
-        row = status_result.fetchone()
+        row = fetch_one(status_result)
         assert row[0] == 3  # mutation_count
         assert row[1] is True  # has_likely_lof (any mutation)
         assert row[2] is True  # has_hotspot (any mutation)
@@ -236,13 +237,13 @@ def test_mutations_processor_missing_gene_symbols(setup_test_db: None) -> None:
         mutations_result = db_manager.execute(
             "SELECT COUNT(*) FROM mutations"
         )
-        assert mutations_result.fetchone()[0] == 2
+        assert fetch_row(mutations_result)[0] == 2
 
         # Only one should be in status table (the one with a gene symbol)
         status_result = db_manager.execute(
             "SELECT COUNT(*) FROM model_gene_mutation_status"
         )
-        count = status_result.fetchone()[0]
+        count = fetch_row(status_result)[0]
 
         # Debug: check what's in the status table
         if count != 1:
@@ -299,22 +300,22 @@ def test_mutations_force_reload_replaces_partial_state(
 
         db_manager = get_db_manager()
         assert (
-            db_manager.execute("SELECT COUNT(*) FROM mutations").fetchone()[0]
+            fetch_row(db_manager.execute("SELECT COUNT(*) FROM mutations"))[0]
             == 1
         )
         assert (
-            db_manager.execute(
+            fetch_row(db_manager.execute(
                 "SELECT COUNT(*) FROM model_gene_mutation_status"
-            ).fetchone()[0]
+            ))[0]
             == 1
         )
 
-        row = db_manager.execute(
+        row = fetch_one(db_manager.execute(
             """
             SELECT model_id, gene_symbol, mutation_count, has_likely_lof, has_driver
             FROM model_gene_mutation_status
             """
-        ).fetchone()
+        ))
         assert row == ("ACH-000002", "TP53", 1, True, True)
 
 

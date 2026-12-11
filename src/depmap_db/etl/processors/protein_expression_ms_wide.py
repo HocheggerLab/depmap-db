@@ -8,6 +8,8 @@ from typing import Any
 
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_one
+
 from ...utils.constants import DEPMAP_FILES
 from ..uniprot_mapping import UniProtMapper
 from .base import BaseProcessor, ProcessingResult
@@ -529,9 +531,9 @@ class ProteinExpressionMSWideProcessor(BaseProcessor):
         if not self.db_manager.table_exists(self.TABLE_NAME):
             return {"error": "Table does not exist"}
 
-        result = self.db_manager.execute(
-            f"SELECT COUNT(*) FROM {self.TABLE_NAME}"
-        ).fetchone()
+        result = fetch_one(
+            self.db_manager.execute(f"SELECT COUNT(*) FROM {self.TABLE_NAME}")
+        )
         model_count = int(result[0]) if result else 0
         columns = self.db_manager.execute(
             f"DESCRIBE {self.TABLE_NAME}"
@@ -541,8 +543,9 @@ class ProteinExpressionMSWideProcessor(BaseProcessor):
             for column in columns
             if column[0] not in {"model_id", "created_at"}
         ]
-        bridge_counts = self.db_manager.execute(
-            """
+        bridge_counts = fetch_one(
+            self.db_manager.execute(
+                """
             SELECT
                 COUNT(*) AS proteins_total,
                 COUNT(*) FILTER (WHERE gene_symbol IS NOT NULL) AS mapped_gene_symbols,
@@ -550,8 +553,9 @@ class ProteinExpressionMSWideProcessor(BaseProcessor):
             FROM protein_features
             WHERE source_dataset = ?
             """,
-            [self.DATASET_NAME],
-        ).fetchone()
+                [self.DATASET_NAME],
+            )
+        )
         return {
             "total_models": model_count,
             "total_proteins": len(protein_columns),

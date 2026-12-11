@@ -4,6 +4,8 @@ from typing import Any
 
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_row
+
 from .base import BaseProcessor
 
 
@@ -332,7 +334,7 @@ class ModelProcessor(BaseProcessor):
             """
 
             result = self.db_manager.execute(stats_query)
-            row = result.fetchone()
+            row = fetch_row(result)
 
             # Get top lineages
             lineage_query = f"""

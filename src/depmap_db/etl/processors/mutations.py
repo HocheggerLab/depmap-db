@@ -9,6 +9,8 @@ from pathlib import Path
 import duckdb
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_one
+
 from .base import BaseProcessor, ProcessingResult
 
 
@@ -105,7 +107,7 @@ class MutationsProcessor(BaseProcessor):
             )
             self._create_stage_table(conn, file_path, source_columns)
 
-            stage_counts = conn.execute(
+            stage_counts = fetch_one(conn.execute(
                 """
                 SELECT
                     COUNT(*) AS staged_rows,
@@ -123,7 +125,7 @@ class MutationsProcessor(BaseProcessor):
                     ) AS distinct_genes
                 FROM mutation_stage
                 """
-            ).fetchone()
+            ))
             if stage_counts is None:
                 raise RuntimeError("Failed to read staged mutation counts")
 
@@ -146,9 +148,9 @@ class MutationsProcessor(BaseProcessor):
 
             self._reload_tables(conn)
 
-            derived_count_row = conn.execute(
+            derived_count_row = fetch_one(conn.execute(
                 "SELECT COUNT(*) FROM model_gene_mutation_status"
-            ).fetchone()
+            ))
             if derived_count_row is None:
                 raise RuntimeError(
                     "Failed to count model_gene_mutation_status rows"
@@ -234,7 +236,7 @@ class MutationsProcessor(BaseProcessor):
             "SELECT COUNT(*) FROM read_csv_auto(?, header=true, sample_size=-1)",
             [str(file_path)],
         )
-        row = result.fetchone()
+        row = fetch_one(result)
         if row is None:
             raise RuntimeError("Failed to count mutation source rows")
         return int(row[0])

@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_one
+
 from ...config import get_logger, get_settings
 from ...database import get_db_manager
 
@@ -284,7 +286,7 @@ class BaseProcessor(ABC):
             result = self.db_manager.execute(
                 f"SELECT COUNT(*) FROM {table_name}"
             )
-            row = result.fetchone()
+            row = fetch_one(result)
             return int(row[0]) if row else 0
 
         except RuntimeError:
@@ -343,7 +345,7 @@ class BaseProcessor(ABC):
             count_result = self.db_manager.execute(
                 f"SELECT COUNT(*) FROM {table_name}"
             )
-            row = count_result.fetchone()
+            row = fetch_one(count_result)
             record_count: int = int(row[0]) if row else 0
 
             # Delete all records

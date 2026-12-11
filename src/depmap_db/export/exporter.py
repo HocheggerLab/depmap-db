@@ -3,6 +3,8 @@
 from pathlib import Path
 from typing import Any
 
+from depmap_db.duckdb_compat import fetch_row
+
 from ..config import get_logger
 from ..database.connection import get_db_manager
 
@@ -117,7 +119,7 @@ def export_gene_expression_csv(
     )
     """
     result = db_manager.execute(count_query)
-    num_records: int = result.fetchone()[0]
+    num_records: int = fetch_row(result)[0]
 
     file_size = output_path.stat().st_size
     logger.info(
@@ -236,7 +238,7 @@ def export_gene_effects_csv(
     )
     """
     result = db_manager.execute(count_query)
-    num_records: int = result.fetchone()[0]
+    num_records: int = fetch_row(result)[0]
 
     file_size = output_path.stat().st_size
     logger.info(
@@ -368,7 +370,7 @@ def export_integrated_data_csv(
     )
     """
     result = db_manager.execute(count_query)
-    num_records: int = result.fetchone()[0]
+    num_records: int = fetch_row(result)[0]
 
     file_size = output_path.stat().st_size
     logger.info(
@@ -638,7 +640,7 @@ def export_matched_expression_csv(
     )
     """
     result = db_manager.execute(count_query)
-    num_records: int = result.fetchone()[0]
+    num_records: int = fetch_row(result)[0]
 
     file_size = output_path.stat().st_size
     logger.info(
@@ -945,7 +947,7 @@ def export_joint_crispr_expression_csv(
     )
     """
     result = db_manager.execute(count_query)
-    num_records: int = result.fetchone()[0]
+    num_records: int = fetch_row(result)[0]
 
     logger.info("Successfully exported perfectly matched datasets:")
     logger.info(

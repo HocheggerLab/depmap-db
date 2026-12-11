@@ -555,11 +555,10 @@ def scan_table(
     resolve_polars_tables([table_name])
     conn = _open_read_only_connection(db_path)
     try:
-        return (
-            conn.sql(f"SELECT * FROM {_quote_identifier(table_name)}")
-            .pl()
-            .lazy()
-        )
+        frame: pl.DataFrame = conn.sql(
+            f"SELECT * FROM {_quote_identifier(table_name)}"
+        ).pl()
+        return frame.lazy()
     finally:
         conn.close()
 
@@ -586,7 +585,8 @@ def scan_dataset(
     with DatabaseManager(db_path=resolved_db_path) as db_manager:
         query = _build_dataset_query(dataset_name, db_manager)
         conn = db_manager.connect()
-        return conn.sql(query).pl().lazy()
+        frame: pl.DataFrame = conn.sql(query).pl()
+        return frame.lazy()
 
 
 def scan_tables(

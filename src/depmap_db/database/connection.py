@@ -9,6 +9,8 @@ from typing import Any
 import duckdb
 import pandas as pd
 
+from depmap_db.duckdb_compat import fetch_row
+
 from ..config import get_logger, get_settings
 
 logger = get_logger(__name__)
@@ -124,7 +126,7 @@ class DatabaseManager:
         WHERE table_name = ?
         """
         result = self.execute(query, [table_name])
-        return bool(result.fetchone()[0] > 0)
+        return bool(fetch_row(result)[0] > 0)
 
     def get_table_info(self, table_name: str) -> list[Any]:
         """Get information about table columns.
