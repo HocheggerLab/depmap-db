@@ -1,6 +1,7 @@
 """Wide-format processor for gene expression TPM data."""
 
 import re
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -296,18 +297,19 @@ class GeneExpressionWideProcessor(BaseProcessor):
             column_order = metadata_cols_present + db_gene_columns
             df_insert = df_insert[column_order]
 
-            # Insert data using DuckDB's efficient COPY
-            temp_file = Path("/tmp/gene_expression_wide.parquet")
-            df_insert.to_parquet(temp_file, index=False)
+            # Stage through Parquet in a private temp dir: a fixed /tmp path
+            # let concurrent builds overwrite or delete each other's file.
+            with tempfile.TemporaryDirectory() as tmp:
+                temp_file = Path(tmp) / "gene_expression_wide.parquet"
+                df_insert.to_parquet(temp_file, index=False)
 
-            self.logger.info("Inserting %s model records...", len(df_insert))
-            self.db_manager.execute(f"""
-                INSERT INTO {self.get_table_name()}
-                SELECT * FROM read_parquet('{temp_file}')
-            """)
-
-            # Clean up temp file
-            temp_file.unlink()
+                self.logger.info(
+                    "Inserting %s model records...", len(df_insert)
+                )
+                self.db_manager.execute(f"""
+                    INSERT INTO {self.get_table_name()}
+                    SELECT * FROM read_parquet('{temp_file}')
+                """)
 
             processing_time = (pd.Timestamp.now() - start_time).total_seconds()
             total_records = len(df_insert)
