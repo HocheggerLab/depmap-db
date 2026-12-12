@@ -7,7 +7,6 @@ Covers requested plot families:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
 import matplotlib.pyplot as plt
@@ -20,6 +19,7 @@ from depmap_db import (
     scan_gene_effects_wide,
     scan_gene_expression_wide,
 )
+from depmap_db.remote import DbSource
 
 from ._helpers import (
     annotate_correlation,
@@ -45,7 +45,7 @@ def analyse_expr_vs_dep(
     color_by: Literal["lineage", "mutation", "none"] = "none",
     mutation_gene: str | None = None,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build expression-vs-dependency DataFrame for a single gene.
 
@@ -54,7 +54,7 @@ def analyse_expr_vs_dep(
         color_by: ``"lineage"`` or ``"mutation"`` (requires *mutation_gene*).
         mutation_gene: Gene whose mutation status colours points.
         gene_type: Mutation filter mode when *color_by* is ``"mutation"``.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, ``expression``, ``dependency`` and
@@ -153,7 +153,7 @@ def expr_vs_dep(
     mutation_gene: str | None = None,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
     method: Literal["pearson", "spearman"] = "pearson",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot expression vs dependency in one step."""
@@ -178,7 +178,7 @@ def expr_vs_dep(
 def analyse_biomarker_volcano(
     target_gene: str,
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Correlate *target_gene* dependency with all genes' expression.
 
@@ -294,7 +294,7 @@ def biomarker_volcano(
     *,
     effect_threshold: float = 0.2,
     p_threshold: float = 1e-5,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot biomarker volcano in one step."""

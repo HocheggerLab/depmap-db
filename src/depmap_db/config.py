@@ -137,8 +137,13 @@ def get_logger(name: str) -> logging.Logger:
     # If the root logger isn't configured yet, configure it
     root_logger = logging.getLogger()
     if not root_logger.handlers:
-        set_env_vars()
-        validate_env_vars()
+        try:
+            set_env_vars()
+            validate_env_vars()
+        except OSError:
+            # No app configuration: depmap_db is being used as a library
+            # (e.g. a client reading over Quack). Leave logging to the caller.
+            return logger
 
         # Retrieve logging configurations from environment variables
         LOG_LEVEL = os.getenv("LOG_LEVEL", "WARNING").upper()

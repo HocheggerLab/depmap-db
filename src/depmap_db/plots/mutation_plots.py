@@ -7,7 +7,6 @@ Covers requested plot families:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
 import matplotlib.pyplot as plt
@@ -15,6 +14,7 @@ import polars as pl
 import seaborn as sns
 
 from depmap_db import scan_mutations
+from depmap_db.remote import DbSource
 
 from ._helpers import (
     extract_gene_values,
@@ -36,7 +36,7 @@ def analyse_mutation_waterfall(
     assay: Literal["dependency", "expression"] = "dependency",
     *,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build a ranked waterfall DataFrame annotated with mutation status.
 
@@ -45,7 +45,7 @@ def analyse_mutation_waterfall(
         mutation_gene: Gene whose mutation status annotates the bars.
         assay: Assay to pull values from.
         gene_type: Mutation filter mode.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, ``value``, ``rank``,
@@ -145,7 +145,7 @@ def mutation_waterfall(
     assay: Literal["dependency", "expression"] = "dependency",
     *,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot mutation waterfall in one step."""
@@ -172,7 +172,7 @@ def analyse_comutation(
     *,
     gene_type_a: Literal["suppressor", "oncogene"] = "suppressor",
     gene_type_b: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build DataFrame splitting cell lines into 4 co-mutation groups.
 
@@ -186,7 +186,7 @@ def analyse_comutation(
         assay: Which assay.
         gene_type_a: Mutation filter for gene_a.
         gene_type_b: Mutation filter for gene_b.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, ``value``, ``group``.
@@ -302,7 +302,7 @@ def comutation_analysis(
     *,
     gene_type_a: Literal["suppressor", "oncogene"] = "suppressor",
     gene_type_b: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot co-mutation enrichment in one step."""

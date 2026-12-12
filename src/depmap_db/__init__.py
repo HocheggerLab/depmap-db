@@ -1,9 +1,13 @@
 __version__ = "0.1.0"
 
+import contextlib
+
 from .config import set_env_vars
 
-# Initialize environment variables
-set_env_vars()
+# Load configuration if there is any. A client reading over Quack has none,
+# and needs none: settings are only required for local database work.
+with contextlib.suppress(OSError):
+    set_env_vars()
 
 # Public API exports
 from .database import (  # noqa: E402
@@ -62,9 +66,14 @@ from .polars import (  # noqa: E402
     scan_proteomics_long,
     scan_table,
     scan_tables,
+    table_columns,
 )
+from .remote import DbSource, Remote  # noqa: E402
 
 __all__ = [
+    "DbSource",
+    "Remote",
+    "table_columns",
     "__version__",
     "set_env_vars",
     "DatabaseManager",

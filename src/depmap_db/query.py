@@ -51,6 +51,7 @@ class GeneQueryService:
         limit: int | None = None,
     ) -> pd.DataFrame:
         """Summarize dependency values for a gene by lineage or disease."""
+        t = self.db_manager.table
         gene_column = self._resolve_gene_column("dependency", gene)
         grouping_column = _GROUPING_COLUMN_MAP[group_by]
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
@@ -63,8 +64,8 @@ class GeneQueryService:
             MEDIAN(gef."{gene_column}") AS median_dependency,
             MIN(gef."{gene_column}") AS min_dependency,
             MAX(gef."{gene_column}") AS max_dependency
-        FROM gene_effects_wide gef
-        INNER JOIN models m ON m.model_id = gef.model_id
+        FROM {t('gene_effects_wide')} gef
+        INNER JOIN {t('models')} m ON m.model_id = gef.model_id
         WHERE m.{grouping_column} IS NOT NULL
           AND gef."{gene_column}" IS NOT NULL
         GROUP BY 1
@@ -81,6 +82,7 @@ class GeneQueryService:
         limit: int | None = None,
     ) -> pd.DataFrame:
         """Summarize expression values for a gene by lineage or disease."""
+        t = self.db_manager.table
         gene_column = self._resolve_gene_column("expression", gene)
         grouping_column = _GROUPING_COLUMN_MAP[group_by]
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
@@ -93,8 +95,8 @@ class GeneQueryService:
             MEDIAN(gex."{gene_column}") AS median_expression,
             MIN(gex."{gene_column}") AS min_expression,
             MAX(gex."{gene_column}") AS max_expression
-        FROM gene_expression_wide gex
-        INNER JOIN models m ON m.model_id = gex.model_id
+        FROM {t('gene_expression_wide')} gex
+        INNER JOIN {t('models')} m ON m.model_id = gex.model_id
         WHERE m.{grouping_column} IS NOT NULL
           AND gex."{gene_column}" IS NOT NULL
         GROUP BY 1
@@ -112,6 +114,7 @@ class GeneQueryService:
         limit: int | None = None,
     ) -> pd.DataFrame:
         """Return per-model dependency values for a gene."""
+        t = self.db_manager.table
         gene_column = self._resolve_gene_column("dependency", gene)
         where_clause, parameters = self._build_model_filters(lineage, disease)
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
@@ -129,8 +132,8 @@ class GeneQueryService:
             m.oncotree_primary_disease,
             m.oncotree_subtype,
             gef."{gene_column}" AS dependency
-        FROM gene_effects_wide gef
-        INNER JOIN models m ON m.model_id = gef.model_id
+        FROM {t('gene_effects_wide')} gef
+        INNER JOIN {t('models')} m ON m.model_id = gef.model_id
         {where_clause}
         ORDER BY dependency ASC, m.cell_line_name ASC
         {limit_clause}
@@ -167,6 +170,7 @@ class GeneQueryService:
         disease: str | None = None,
     ) -> pd.DataFrame:
         """Compare dependency for mutant vs wild-type cohorts."""
+        t = self.db_manager.table
         dependency_column = self._resolve_gene_column("dependency", target_gene)
         where_clause, parameters = self._build_model_filters(lineage, disease)
         mutation_condition = self._mutation_class_condition("mgms", mutation_class)
@@ -187,9 +191,9 @@ class GeneQueryService:
                     WHEN {mutation_condition} THEN TRUE
                     ELSE FALSE
                 END AS is_mutant
-            FROM gene_effects_wide gef
-            INNER JOIN models m ON m.model_id = gef.model_id
-            LEFT JOIN model_gene_mutation_status mgms
+            FROM {t('gene_effects_wide')} gef
+            INNER JOIN {t('models')} m ON m.model_id = gef.model_id
+            LEFT JOIN {t('model_gene_mutation_status')} mgms
                 ON mgms.model_id = m.model_id
                AND lower(mgms.gene_symbol) = lower(?)
             {where_clause}
@@ -222,17 +226,18 @@ class GeneQueryService:
     ) -> str:
         """Resolve a gene symbol to the actual matrix column name."""
         table_name, excluded_columns = _MATRIX_TABLES[data_type]
-        placeholders = ", ".join("?" for _ in excluded_columns)
-        query = f"""
-        SELECT column_name
-        FROM information_schema.columns
-        WHERE table_name = ?
-          AND column_name NOT IN ({placeholders})
-          AND lower(column_name) = lower(?)
-        ORDER BY column_name
-        """
-        parameters: list[str] = [table_name, *sorted(excluded_columns), gene]
-        result = self.db_manager.execute(query, parameters).fetchall()
+        # Read the column names from an empty result rather than
+        # information_schema, which over Quack cannot tell the attached
+        # databases apart.
+        columns = self.db_manager.fetch_df(
+            f"SELECT * FROM {self.db_manager.table(table_name)} LIMIT 0"
+        ).columns
+        result = sorted(
+            str(column)
+            for column in columns
+            if column not in excluded_columns
+            and str(column).lower() == gene.lower()
+        )
 
         if not result:
             raise ValueError(
@@ -243,7 +248,7 @@ class GeneQueryService:
                 f"Gene '{gene}' matched multiple columns in {table_name}."
             )
 
-        return str(result[0][0])
+        return result[0]
 
     def _build_model_filters(
         self, lineage: str | None, disease: str | None
@@ -286,7 +291,8 @@ class ProteinQueryService:
 
     def get_mapping_summary(self) -> pd.DataFrame:
         """Return high-level bridge coverage statistics."""
-        query = """
+        t = self.db_manager.table
+        query = f"""
         SELECT
             source_dataset,
             release_label,
@@ -299,7 +305,7 @@ class ProteinQueryService:
             COUNT(*) FILTER (
                 WHERE mapping_method = 'base_accession_fallback'
             ) AS base_accession_fallbacks
-        FROM protein_features
+        FROM {t('protein_features')}
         GROUP BY source_dataset, release_label
         ORDER BY source_dataset, release_label
         """
@@ -313,6 +319,7 @@ class ProteinQueryService:
         limit: int = 20,
     ) -> pd.DataFrame:
         """Search the protein bridge by accession, gene symbol, or label."""
+        t = self.db_manager.table
         where_clauses = [
             "("
             "lower(protein_accession) LIKE lower(?) "
@@ -335,7 +342,7 @@ class ProteinQueryService:
             mapping_method,
             mapping_status,
             release_label
-        FROM protein_features
+        FROM {t('protein_features')}
         WHERE {' AND '.join(where_clauses)}
         ORDER BY
             CASE WHEN lower(protein_accession) = lower(?) THEN 0 ELSE 1 END,
@@ -353,6 +360,7 @@ class ProteinQueryService:
         limit: int | None = None,
     ) -> pd.DataFrame:
         """Summarize protein abundance values by lineage or disease."""
+        t = self.db_manager.table
         resolved = self._resolve_protein(protein_query)
         grouping_column = _GROUPING_COLUMN_MAP[group_by]
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
@@ -368,8 +376,8 @@ class ProteinQueryService:
             MEDIAN(pw."{storage_column}") AS median_abundance,
             MIN(pw."{storage_column}") AS min_abundance,
             MAX(pw."{storage_column}") AS max_abundance
-        FROM protein_expression_ms_wide pw
-        INNER JOIN models m ON m.model_id = pw.model_id
+        FROM {t('protein_expression_ms_wide')} pw
+        INNER JOIN {t('models')} m ON m.model_id = pw.model_id
         WHERE m.{grouping_column} IS NOT NULL
           AND pw."{storage_column}" IS NOT NULL
         GROUP BY 1, 2, 3
@@ -383,7 +391,8 @@ class ProteinQueryService:
 
     def _resolve_protein(self, protein_query: str) -> pd.Series:
         """Resolve a protein accession or gene symbol to a single bridge row."""
-        query = """
+        t = self.db_manager.table
+        query = f"""
         SELECT
             protein_accession,
             storage_column_name,
@@ -391,7 +400,7 @@ class ProteinQueryService:
             local_gene_id,
             protein_name,
             mapping_status
-        FROM protein_features
+        FROM {t('protein_features')}
         WHERE lower(protein_accession) = lower(?)
            OR lower(storage_column_name) = lower(?)
            OR lower(COALESCE(gene_symbol, '')) = lower(?)
@@ -437,6 +446,7 @@ class MutationQueryService:
         limit: int | None = None,
     ) -> pd.DataFrame:
         """Return event-level mutations for a resolved model/cell line."""
+        t = self.db_manager.table
         model = self._resolve_model(model_query)
         clauses = ["mu.model_id = ?"]
         parameters: list[str] = [str(model["model_id"])]
@@ -473,7 +483,7 @@ class MutationQueryService:
             mu.ref,
             mu.alt,
             mu.variant_type
-        FROM mutations mu
+        FROM {t('mutations')} mu
         {where_clause}
         ORDER BY COALESCE(mu.hugo_symbol, mu.hgnc_name) ASC, mu.pos ASC, mu.protein_change ASC
         {limit_clause}
@@ -484,11 +494,12 @@ class MutationQueryService:
         self, lineage: str, *, limit: int | None = None
     ) -> pd.DataFrame:
         """Rank most frequently mutated genes in a lineage."""
+        t = self.db_manager.table
         limit_clause = f"LIMIT {limit}" if limit is not None else ""
         query = f"""
         WITH lineage_models AS (
             SELECT model_id
-            FROM models
+            FROM {t('models')}
             WHERE lower(oncotree_lineage) = lower(?)
         ),
         lineage_totals AS (
@@ -502,7 +513,7 @@ class MutationQueryService:
             SUM(CASE WHEN mgms.has_hotspot THEN 1 ELSE 0 END) AS hotspot_model_count,
             SUM(CASE WHEN mgms.has_likely_lof THEN 1 ELSE 0 END) AS likely_lof_model_count,
             SUM(CASE WHEN mgms.has_driver THEN 1 ELSE 0 END) AS driver_model_count
-        FROM model_gene_mutation_status mgms
+        FROM {t('model_gene_mutation_status')} mgms
         INNER JOIN lineage_models lm ON lm.model_id = mgms.model_id
         CROSS JOIN lineage_totals lt
         GROUP BY mgms.gene_symbol
@@ -513,7 +524,8 @@ class MutationQueryService:
 
     def _resolve_model(self, model_query: str) -> pd.Series:
         """Resolve a model by exact id/name first, then unique partial match."""
-        exact_query = """
+        t = self.db_manager.table
+        exact_query = f"""
         SELECT
             model_id,
             cell_line_name,
@@ -528,7 +540,7 @@ class MutationQueryService:
                 WHEN lower(COALESCE(ccle_name, '')) = lower(?) THEN 4
                 ELSE 100
             END AS match_rank
-        FROM models
+        FROM {t('models')}
         WHERE lower(model_id) = lower(?)
            OR lower(cell_line_name) = lower(?)
            OR lower(COALESCE(stripped_cell_line_name, '')) = lower(?)
@@ -547,7 +559,7 @@ class MutationQueryService:
                 f"Model query '{model_query}' is ambiguous. Matches: {choices}"
             )
 
-        partial_query = """
+        partial_query = f"""
         SELECT
             model_id,
             cell_line_name,
@@ -555,7 +567,7 @@ class MutationQueryService:
             ccle_name,
             oncotree_lineage,
             oncotree_primary_disease
-        FROM models
+        FROM {t('models')}
         WHERE lower(model_id) LIKE lower(?)
            OR lower(cell_line_name) LIKE lower(?)
            OR lower(COALESCE(stripped_cell_line_name, '')) LIKE lower(?)

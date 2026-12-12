@@ -9,9 +9,8 @@ from typing import Any
 import duckdb
 import pandas as pd
 
-from depmap_db.duckdb_compat import fetch_row
-
-from ..config import get_logger, get_settings
+from ..config import AppSettings, get_logger, get_settings
+from ..remote import Remote, inline_parameters
 
 logger = get_logger(__name__)
 
@@ -19,15 +18,77 @@ logger = get_logger(__name__)
 class DatabaseManager:
     """Manages DuckDB database connections and operations."""
 
-    def __init__(self, db_path: Path | None = None) -> None:
+    def __init__(
+        self,
+        db_path: Path | None = None,
+        *,
+        remote: Remote | None = None,
+        read_only: bool = False,
+    ) -> None:
         """Initialize database manager.
 
         Args:
             db_path: Optional path to database file. If None, uses settings.
+            remote: Borrowed connection and schema to query instead of a
+                local file. Its connection is never closed here, table names
+                are qualified with its schema, and parameters are inlined
+                (see :mod:`depmap_db.remote`). Settings are not needed.
+            read_only: Open the local database file read-only, so readers do
+                not conflict with another process (such as the Quack service)
+                holding it open.
         """
-        self.settings = get_settings()
-        self.db_path = db_path or self.settings.database.path
-        self._connection: duckdb.DuckDBPyConnection | None = None
+        self.remote = remote
+        self.read_only = read_only
+        self._db_path = db_path
+        self._settings: AppSettings | None = None
+        self._connection: duckdb.DuckDBPyConnection | None = (
+            remote.con if remote is not None else None
+        )
+
+    @classmethod
+    def for_source(
+        cls, source: str | Path | Remote | None
+    ) -> "DatabaseManager":
+        """Create a read-only manager for a path, a :class:`Remote`, or the default.
+
+        Args:
+            source: Local database path, :class:`Remote`, or ``None`` for the
+                configured path.
+
+        Returns:
+            Database manager for that source.
+        """
+        if isinstance(source, Remote):
+            return cls(remote=source)
+        return cls(
+            db_path=Path(source) if source is not None else None,
+            read_only=True,
+        )
+
+    @property
+    def settings(self) -> AppSettings:
+        """Application settings, loaded on first use."""
+        if self._settings is None:
+            self._settings = get_settings()
+        return self._settings
+
+    @property
+    def db_path(self) -> Path:
+        """Local database file path (explicit, else from settings)."""
+        return self._db_path or self.settings.database.path
+
+    def table(self, name: str) -> str:
+        """Return *name* qualified for this manager's source.
+
+        Args:
+            name: Unqualified table or view name.
+
+        Returns:
+            ``"<schema>.<name>"`` for a remote source, otherwise *name*.
+        """
+        if self.remote is None:
+            return name
+        return f"{self.remote.schema}.{name}"
 
     def _get_connection_string(self) -> str:
         """Get the database connection string."""
@@ -42,10 +103,16 @@ class DatabaseManager:
             logger.info("Connecting to database: %s", connection_string)
 
             # Ensure directory exists for file-based databases
-            if not self.settings.database.memory and self.db_path:
+            if (
+                not self.settings.database.memory
+                and self.db_path
+                and not self.read_only
+            ):
                 self.db_path.parent.mkdir(parents=True, exist_ok=True)
 
-            self._connection = duckdb.connect(connection_string)
+            self._connection = duckdb.connect(
+                connection_string, read_only=self.read_only
+            )
 
             # Configure DuckDB settings
             if self.settings.database.threads:
@@ -65,7 +132,9 @@ class DatabaseManager:
         return self._connection
 
     def disconnect(self) -> None:
-        """Close database connection."""
+        """Close database connection (a borrowed remote one is left open)."""
+        if self.remote is not None:
+            return
         if self._connection is not None:
             self._connection.close()
             self._connection = None
@@ -82,6 +151,8 @@ class DatabaseManager:
             Query result
         """
         conn = self.connect()
+        if parameters and self.remote is not None:
+            return conn.execute(inline_parameters(query, parameters))
         if parameters:
             return conn.execute(query, parameters)
         return conn.execute(query)
@@ -120,13 +191,13 @@ class DatabaseManager:
         Returns:
             True if table exists, False otherwise
         """
-        query = """
-        SELECT COUNT(*) as count
-        FROM information_schema.tables
-        WHERE table_name = ?
-        """
-        result = self.execute(query, [table_name])
-        return bool(fetch_row(result)[0] > 0)
+        try:
+            self.connect().sql(
+                f"SELECT * FROM {self.table(table_name)} LIMIT 0"
+            )
+        except duckdb.CatalogException:
+            return False
+        return True
 
     def get_table_info(self, table_name: str) -> list[Any]:
         """Get information about table columns.
@@ -140,7 +211,7 @@ class DatabaseManager:
         if not self.table_exists(table_name):
             raise ValueError(f"Table '{table_name}' does not exist")
 
-        result = self.execute(f"PRAGMA table_info('{table_name}')")
+        result = self.execute(f"PRAGMA table_info('{self.table(table_name)}')")
         return list(result.fetchall())
 
     def __enter__(self) -> "DatabaseManager":

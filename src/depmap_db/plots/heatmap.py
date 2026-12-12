@@ -7,12 +7,13 @@ Covers requested plot families:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
 import matplotlib.pyplot as plt
 import polars as pl
 import seaborn as sns
+
+from depmap_db.remote import DbSource
 
 from ._helpers import (
     join_models,
@@ -32,14 +33,14 @@ def analyse_selectivity(
     gene: str,
     assay: Literal["dependency", "expression"] = "dependency",
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Rank all cell lines by assay value for *gene*.
 
     Args:
         gene: Hugo symbol.
         assay: Which assay.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, ``oncotree_lineage``, ``value``,
@@ -120,7 +121,7 @@ def selectivity_plot(
     assay: Literal["dependency", "expression"] = "dependency",
     *,
     highlight_lineage: str | None = None,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot selectivity in one step."""
@@ -141,14 +142,14 @@ def analyse_gene_heatmap(
     genes: list[str],
     assay: Literal["dependency", "expression"] = "dependency",
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build a matrix of assay values for a set of genes across cell lines.
 
     Args:
         genes: List of Hugo symbols.
         assay: Which assay.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id`` and one column per gene (using the
@@ -232,7 +233,7 @@ def gene_heatmap(
     *,
     cluster_rows: bool = True,
     cluster_cols: bool = True,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot multi-gene heatmap in one step."""

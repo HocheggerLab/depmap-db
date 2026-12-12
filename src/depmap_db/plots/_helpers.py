@@ -15,7 +15,10 @@ from depmap_db import (
     scan_gene_expression_wide,
     scan_models,
     scan_mutations,
+    scan_table,
+    table_columns,
 )
+from depmap_db.remote import DbSource
 
 _STYLE = Path(__file__).parent / "hhlab_style01.mplstyle"
 
@@ -44,7 +47,7 @@ def resolve_gene_column(
 def scan_assay(
     assay: Literal["dependency", "expression"],
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return the LazyFrame for the requested assay."""
     if assay == "dependency":
@@ -56,18 +59,22 @@ def extract_gene_values(
     assay: Literal["dependency", "expression"],
     gene: str,
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
-    """Return ``model_id`` + *gene* value column from an assay table."""
-    data = scan_assay(assay, db_path=db_path)
-    col = resolve_gene_column(data.collect_schema().names(), gene)
-    return data.select("model_id", pl.col(col)).rename({col: gene})
+    """Return ``model_id`` + *gene* value column from an assay table.
+
+    Only the two columns are read, so a single gene is cheap even over Quack.
+    """
+    table = "gene_effects_wide" if assay == "dependency" else "gene_expression_wide"
+    col = resolve_gene_column(table_columns(table, db_path=db_path), gene)
+    data = scan_table(table, db_path=db_path, columns=["model_id", col])
+    return data.rename({col: gene})
 
 
 def join_models(
     values: pl.LazyFrame,
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Join *values* with the models table for lineage metadata."""
     models = scan_models(db_path=db_path).select(
@@ -80,7 +87,7 @@ def get_mutant_model_ids(
     mutation_gene: str,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.Series:
     """Return a Series of model_ids carrying damaging mutations."""
     muts = scan_mutations(db_path=db_path).filter(

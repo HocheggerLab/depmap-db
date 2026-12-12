@@ -7,7 +7,6 @@ Covers requested plot families:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
 import matplotlib.pyplot as plt
@@ -15,6 +14,8 @@ import numpy as np
 import polars as pl
 import seaborn as sns
 from scipy import stats
+
+from depmap_db.remote import DbSource
 
 from ._helpers import (
     annotate_correlation,
@@ -44,7 +45,7 @@ def analyse_gene_gene(
     color_by: Literal["lineage", "mutation", "none"] = "none",
     mutation_gene: str | None = None,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build a DataFrame joining two gene values across cell lines.
 
@@ -56,7 +57,7 @@ def analyse_gene_gene(
             ``"mutation"`` attaches ``mutation_status``.
         mutation_gene: Gene whose mutation status colours points.
         gene_type: Mutation filter mode when *color_by* is ``"mutation"``.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, *gene_x*, *gene_y*, and optionally
@@ -164,7 +165,7 @@ def gene_gene_scatter(
     mutation_gene: str | None = None,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
     method: Literal["pearson", "spearman"] = "pearson",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot gene-gene scatter in one step."""
@@ -200,7 +201,7 @@ def analyse_top_correlations(
     *,
     n: int = 20,
     method: Literal["pearson", "spearman"] = "pearson",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Compute correlations between *query_gene* and all other genes.
 
@@ -209,7 +210,7 @@ def analyse_top_correlations(
         assay: Assay to use.
         n: Number of top (absolute) correlations to return.
         method: ``"pearson"`` or ``"spearman"``.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with columns ``gene``, ``r``, ``p`` sorted by
@@ -295,7 +296,7 @@ def top_correlations(
     *,
     n: int = 20,
     method: Literal["pearson", "spearman"] = "pearson",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot top correlations in one step."""

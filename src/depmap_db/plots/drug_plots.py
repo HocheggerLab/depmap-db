@@ -17,7 +17,6 @@ Schema notes:
 
 from __future__ import annotations
 
-from pathlib import Path
 from typing import Literal
 
 import matplotlib.pyplot as plt
@@ -30,6 +29,7 @@ from depmap_db import (
     scan_drug_response_secondary,
     scan_models,
 )
+from depmap_db.remote import DbSource
 
 from ._helpers import (
     annotate_correlation,
@@ -51,7 +51,7 @@ def analyse_drug_by_lineage(
     compound_name: str,
     *,
     metric: Literal["auc", "ic50", "ec50"] = "auc",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build a DataFrame of drug sensitivity values by lineage.
 
@@ -61,7 +61,7 @@ def analyse_drug_by_lineage(
     Args:
         compound_name: Name of the compound (case-insensitive match).
         metric: Which summary metric to use.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, ``oncotree_lineage``, *metric*.
@@ -163,7 +163,7 @@ def drug_by_lineage(
     *,
     metric: Literal["auc", "ic50", "ec50"] = "auc",
     min_models: int = 3,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot drug sensitivity by lineage."""
@@ -188,7 +188,7 @@ def analyse_drug_by_mutation(
     *,
     metric: Literal["auc", "ic50", "ec50"] = "auc",
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build DataFrame of drug sensitivity split by mutation status.
 
@@ -197,7 +197,7 @@ def analyse_drug_by_mutation(
         mutation_gene: Gene whose mutation status defines groups.
         metric: Summary metric.
         gene_type: Mutation filter mode.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, *metric*, ``mutation_status``.
@@ -295,7 +295,7 @@ def drug_by_mutation(
     *,
     metric: Literal["auc", "ic50", "ec50"] = "auc",
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot drug sensitivity by mutation."""
@@ -320,7 +320,7 @@ def analyse_drug_dependency(
     target_gene: str,
     *,
     metric: Literal["auc", "ic50", "ec50"] = "auc",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build DataFrame pairing drug sensitivity with gene dependency.
 
@@ -328,7 +328,7 @@ def analyse_drug_dependency(
         compound_name: Compound name (case-insensitive).
         target_gene: Gene whose dependency to correlate.
         metric: Drug response metric.
-        db_path: Optional DuckDB path override.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with ``model_id``, *metric*, ``dependency``.
@@ -414,7 +414,7 @@ def drug_dependency_scatter(
     *,
     metric: Literal["auc", "ic50", "ec50"] = "auc",
     method: Literal["pearson", "spearman"] = "pearson",
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
     figsize: tuple[float, float] | None = None,
 ) -> plt.Figure:
     """Convenience: analyse and plot drug-dependency correlation."""

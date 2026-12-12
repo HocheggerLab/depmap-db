@@ -16,7 +16,7 @@ Both surfaces expose raw tables and curated (analysis-oriented) datasets.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from pathlib import Path
 from typing import Final
 
@@ -25,6 +25,7 @@ import polars as pl
 
 from .config import get_settings
 from .database import DatabaseManager
+from .remote import DbSource, Remote
 
 SUPPORTED_POLARS_TABLES: Final[tuple[str, ...]] = (
     "models",
@@ -538,35 +539,82 @@ def _open_read_only_connection(
     return duckdb.connect(str(resolved), read_only=True)
 
 
-def scan_table(
-    table_name: str,
-    *,
-    db_path: str | Path | None = None,
+def _scan_query(
+    query_for: Callable[[str], str], db_path: DbSource
 ) -> pl.LazyFrame:
-    """Return a DuckDB table as a Polars LazyFrame via zero-copy Arrow.
+    """Run a query against a local file or a :class:`Remote` as a LazyFrame.
 
     Args:
-        table_name: Name of the table (must be in SUPPORTED_POLARS_TABLES).
-        db_path: Optional path to the DuckDB database file.
+        query_for: Builds the SQL from the qualified prefix (``""`` locally,
+            ``"<schema>."`` for a :class:`Remote`).
+        db_path: Local database path, :class:`Remote`, or ``None``.
 
     Returns:
-        Polars LazyFrame backed by the query result.
+        Polars LazyFrame over the materialised result.
     """
-    resolve_polars_tables([table_name])
+    if isinstance(db_path, Remote):
+        remote_frame: pl.DataFrame = db_path.con.sql(
+            query_for(f"{db_path.schema}.")
+        ).pl()
+        return remote_frame.lazy()
     conn = _open_read_only_connection(db_path)
     try:
-        frame: pl.DataFrame = conn.sql(
-            f"SELECT * FROM {_quote_identifier(table_name)}"
-        ).pl()
+        frame: pl.DataFrame = conn.sql(query_for("")).pl()
         return frame.lazy()
     finally:
         conn.close()
 
 
+def table_columns(table_name: str, *, db_path: DbSource = None) -> list[str]:
+    """Return the column names of a table without reading its rows.
+
+    Args:
+        table_name: Name of the table (must be in SUPPORTED_POLARS_TABLES).
+        db_path: Local database path, :class:`Remote`, or ``None``.
+
+    Returns:
+        Column names in table order.
+    """
+    resolve_polars_tables([table_name])
+    table = _quote_identifier(table_name)
+    return (
+        _scan_query(lambda p: f"SELECT * FROM {p}{table} LIMIT 0", db_path)
+        .collect_schema()
+        .names()
+    )
+
+
+def scan_table(
+    table_name: str,
+    *,
+    db_path: DbSource = None,
+    columns: Sequence[str] | None = None,
+) -> pl.LazyFrame:
+    """Return a DuckDB table as a Polars LazyFrame via zero-copy Arrow.
+
+    Args:
+        table_name: Name of the table (must be in SUPPORTED_POLARS_TABLES).
+        db_path: Local database path, :class:`Remote`, or ``None`` for the
+            configured path.
+        columns: Only read these columns. Worth passing for the wide
+            matrices, especially over Quack, where the whole table would
+            otherwise cross the network.
+
+    Returns:
+        Polars LazyFrame backed by the query result.
+    """
+    resolve_polars_tables([table_name])
+    table = _quote_identifier(table_name)
+    selected = (
+        ", ".join(_quote_identifier(c) for c in columns) if columns else "*"
+    )
+    return _scan_query(lambda p: f"SELECT {selected} FROM {p}{table}", db_path)
+
+
 def scan_dataset(
     dataset_name: str,
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return a curated dataset as a Polars LazyFrame via zero-copy Arrow.
 
@@ -575,14 +623,19 @@ def scan_dataset(
 
     Args:
         dataset_name: Name of the dataset (must be in SUPPORTED_POLARS_DATASETS).
-        db_path: Optional path to the DuckDB database file.
+        db_path: Local database path, :class:`Remote`, or ``None`` for the
+            configured path.
 
     Returns:
         Polars LazyFrame backed by the query result.
     """
     resolve_polars_datasets([dataset_name])
-    resolved_db_path = resolve_database_path(db_path)
-    with DatabaseManager(db_path=resolved_db_path) as db_manager:
+    source = (
+        db_path
+        if isinstance(db_path, Remote)
+        else resolve_database_path(db_path)
+    )
+    with DatabaseManager.for_source(source) as db_manager:
         query = _build_dataset_query(dataset_name, db_manager)
         conn = db_manager.connect()
         frame: pl.DataFrame = conn.sql(query).pl()
@@ -592,13 +645,13 @@ def scan_dataset(
 def scan_tables(
     tables: Iterable[str] | None = None,
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> dict[str, pl.LazyFrame]:
     """Return multiple DuckDB tables as Polars LazyFrames.
 
     Args:
         tables: Table names to scan. ``None`` returns all supported tables.
-        db_path: Optional path to the DuckDB database file.
+        db_path: Local database path, :class:`Remote`, or ``None``.
 
     Returns:
         Mapping of table name to LazyFrame.
@@ -610,13 +663,13 @@ def scan_tables(
 def scan_datasets(
     datasets: Iterable[str] | None = None,
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> dict[str, pl.LazyFrame]:
     """Return multiple curated datasets as Polars LazyFrames.
 
     Args:
         datasets: Dataset names to scan. ``None`` returns all supported.
-        db_path: Optional path to the DuckDB database file.
+        db_path: Local database path, :class:`Remote`, or ``None``.
 
     Returns:
         Mapping of dataset name to LazyFrame.
@@ -628,66 +681,60 @@ def scan_datasets(
 # -- Convenience wrappers (mirror the lazy_* Parquet API) ------------------
 
 
-def scan_models(*, db_path: str | Path | None = None) -> pl.LazyFrame:
+def scan_models(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``models`` table directly from DuckDB."""
     return scan_table("models", db_path=db_path)
 
 
-def scan_genes(*, db_path: str | Path | None = None) -> pl.LazyFrame:
+def scan_genes(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``genes`` table directly from DuckDB."""
     return scan_table("genes", db_path=db_path)
 
 
-def scan_gene_effects_wide(
-    *, db_path: str | Path | None = None
-) -> pl.LazyFrame:
+def scan_gene_effects_wide(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``gene_effects_wide`` table directly from DuckDB."""
     return scan_table("gene_effects_wide", db_path=db_path)
 
 
-def scan_gene_expression_wide(
-    *, db_path: str | Path | None = None
-) -> pl.LazyFrame:
+def scan_gene_expression_wide(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``gene_expression_wide`` table directly from DuckDB."""
     return scan_table("gene_expression_wide", db_path=db_path)
 
 
 def scan_protein_expression_ms_wide(
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return the ``protein_expression_ms_wide`` table directly from DuckDB."""
     return scan_table("protein_expression_ms_wide", db_path=db_path)
 
 
-def scan_mutations(*, db_path: str | Path | None = None) -> pl.LazyFrame:
+def scan_mutations(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``mutations`` table directly from DuckDB."""
     return scan_table("mutations", db_path=db_path)
 
 
 def scan_model_gene_mutation_status(
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return ``model_gene_mutation_status`` directly from DuckDB."""
     return scan_table("model_gene_mutation_status", db_path=db_path)
 
 
-def scan_compounds(*, db_path: str | Path | None = None) -> pl.LazyFrame:
+def scan_compounds(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``compounds`` table directly from DuckDB."""
     return scan_table("compounds", db_path=db_path)
 
 
-def scan_compound_targets(
-    *, db_path: str | Path | None = None
-) -> pl.LazyFrame:
+def scan_compound_targets(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the ``compound_targets`` table directly from DuckDB."""
     return scan_table("compound_targets", db_path=db_path)
 
 
 def scan_drug_response_primary_wide(
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return ``drug_response_primary_wide`` directly from DuckDB."""
     return scan_table("drug_response_primary_wide", db_path=db_path)
@@ -695,7 +742,7 @@ def scan_drug_response_primary_wide(
 
 def scan_drug_response_secondary(
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return ``drug_response_secondary`` directly from DuckDB."""
     return scan_table("drug_response_secondary", db_path=db_path)
@@ -703,32 +750,30 @@ def scan_drug_response_secondary(
 
 def scan_drug_response_secondary_dose(
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return ``drug_response_secondary_dose`` directly from DuckDB."""
     return scan_table("drug_response_secondary_dose", db_path=db_path)
 
 
-def scan_mutation_events(*, db_path: str | Path | None = None) -> pl.LazyFrame:
+def scan_mutation_events(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the curated ``mutation_events`` dataset directly from DuckDB."""
     return scan_dataset("mutation_events", db_path=db_path)
 
 
-def scan_proteomics_long(*, db_path: str | Path | None = None) -> pl.LazyFrame:
+def scan_proteomics_long(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the curated ``proteomics_long`` dataset directly from DuckDB."""
     return scan_dataset("proteomics_long", db_path=db_path)
 
 
-def scan_drug_primary_long(
-    *, db_path: str | Path | None = None
-) -> pl.LazyFrame:
+def scan_drug_primary_long(*, db_path: DbSource = None) -> pl.LazyFrame:
     """Return the curated ``drug_primary_long`` dataset directly from DuckDB."""
     return scan_dataset("drug_primary_long", db_path=db_path)
 
 
 def scan_drug_secondary_enriched(
     *,
-    db_path: str | Path | None = None,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return curated ``drug_secondary_enriched`` directly from DuckDB."""
     return scan_dataset("drug_secondary_enriched", db_path=db_path)
@@ -809,9 +854,10 @@ def _build_dataset_query(
     return builders[dataset_name](db_manager)
 
 
-def _build_mutation_events_query(_: DatabaseManager) -> str:
+def _build_mutation_events_query(db_manager: DatabaseManager) -> str:
     """Build the enriched mutation event dataset query."""
-    return """
+    t = db_manager.table
+    return f"""
     SELECT
         mu.mutation_id,
         mu.model_id,
@@ -851,8 +897,8 @@ def _build_mutation_events_query(_: DatabaseManager) -> str:
         mu.tumor_suppressor_high_impact,
         mu.hess_driver,
         mu.created_at
-    FROM mutations mu
-    LEFT JOIN models m ON m.model_id = mu.model_id
+    FROM {t("mutations")} mu
+    LEFT JOIN {t("models")} m ON m.model_id = mu.model_id
     """
 
 
@@ -874,13 +920,14 @@ def _build_proteomics_long_query(db_manager: DatabaseManager) -> str:
         _quote_identifier(name) for name in protein_columns
     )
 
+    t = db_manager.table
     return f"""
     WITH long_matrix AS (
         SELECT
             model_id,
             storage_column_name,
             abundance
-        FROM protein_expression_ms_wide
+        FROM {t("protein_expression_ms_wide")}
         UNPIVOT (abundance FOR storage_column_name IN ({unpivot_columns}))
     )
     SELECT
@@ -907,8 +954,8 @@ def _build_proteomics_long_query(db_manager: DatabaseManager) -> str:
         pf.release_label,
         lm.abundance
     FROM long_matrix lm
-    INNER JOIN models m ON m.model_id = lm.model_id
-    LEFT JOIN protein_features pf
+    INNER JOIN {t("models")} m ON m.model_id = lm.model_id
+    LEFT JOIN {t("protein_features")} pf
         ON pf.storage_column_name = lm.storage_column_name
     """
 
@@ -935,17 +982,21 @@ def _build_drug_primary_long_query(db_manager: DatabaseManager) -> str:
         _quote_identifier(name) for name in model_columns
     )
 
+    t = db_manager.table
     return f"""
     WITH target_summary AS (
         SELECT
             broad_id,
-            string_agg(DISTINCT target_symbol, ', ') AS target_symbols,
+            string_agg(
+                DISTINCT target_symbol, ', ' ORDER BY target_symbol
+            ) AS target_symbols,
             string_agg(
                 DISTINCT COALESCE(local_hugo_symbol, target_symbol),
                 ', '
+                ORDER BY COALESCE(local_hugo_symbol, target_symbol)
             ) AS local_target_symbols,
             COUNT(*) AS target_count
-        FROM compound_targets
+        FROM {t("compound_targets")}
         GROUP BY broad_id
     ),
     long_matrix AS (
@@ -954,7 +1005,7 @@ def _build_drug_primary_long_query(db_manager: DatabaseManager) -> str:
             screen_id,
             model_id,
             primary_response
-        FROM drug_response_primary_wide
+        FROM {t("drug_response_primary_wide")}
         UNPIVOT (primary_response FOR model_id IN ({unpivot_columns}))
     )
     SELECT
@@ -980,10 +1031,10 @@ def _build_drug_primary_long_query(db_manager: DatabaseManager) -> str:
         m.oncotree_subtype,
         lm.primary_response
     FROM long_matrix lm
-    LEFT JOIN compounds c ON c.broad_id = lm.broad_id
+    LEFT JOIN {t("compounds")} c ON c.broad_id = lm.broad_id
     LEFT JOIN target_summary ts ON ts.broad_id = lm.broad_id
-    LEFT JOIN drug_screens ds ON ds.screen_id = lm.screen_id
-    LEFT JOIN models m ON m.model_id = lm.model_id
+    LEFT JOIN {t("drug_screens")} ds ON ds.screen_id = lm.screen_id
+    LEFT JOIN {t("models")} m ON m.model_id = lm.model_id
     """
 
 
@@ -1000,17 +1051,21 @@ def _build_drug_secondary_enriched_query(db_manager: DatabaseManager) -> str:
         if not db_manager.table_exists(table_name):
             raise ValueError(f"Table '{table_name}' does not exist")
 
-    return """
+    t = db_manager.table
+    return f"""
     WITH target_summary AS (
         SELECT
             broad_id,
-            string_agg(DISTINCT target_symbol, ', ') AS target_symbols,
+            string_agg(
+                DISTINCT target_symbol, ', ' ORDER BY target_symbol
+            ) AS target_symbols,
             string_agg(
                 DISTINCT COALESCE(local_hugo_symbol, target_symbol),
                 ', '
+                ORDER BY COALESCE(local_hugo_symbol, target_symbol)
             ) AS local_target_symbols,
             COUNT(*) AS target_count
-        FROM compound_targets
+        FROM {t("compound_targets")}
         GROUP BY broad_id
     )
     SELECT
@@ -1058,11 +1113,11 @@ def _build_drug_secondary_enriched_query(db_manager: DatabaseManager) -> str:
         drs.source_dataset,
         drs.source_filename,
         drs.created_at
-    FROM drug_response_secondary drs
-    LEFT JOIN compounds c ON c.broad_id = drs.broad_id
+    FROM {t("drug_response_secondary")} drs
+    LEFT JOIN {t("compounds")} c ON c.broad_id = drs.broad_id
     LEFT JOIN target_summary ts ON ts.broad_id = drs.broad_id
-    LEFT JOIN drug_screens ds ON ds.screen_id = drs.screen_id
-    LEFT JOIN models m ON m.model_id = drs.model_id
+    LEFT JOIN {t("drug_screens")} ds ON ds.screen_id = drs.screen_id
+    LEFT JOIN {t("models")} m ON m.model_id = drs.model_id
     """
 
 
