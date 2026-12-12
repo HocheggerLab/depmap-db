@@ -11,12 +11,12 @@ import seaborn as sns
 from scipy import stats
 
 from depmap_db import (
-    scan_gene_effects_wide,
-    scan_gene_expression_wide,
     scan_models,
     scan_mutations,
 )
+from depmap_db.remote import DbSource
 
+from ._helpers import extract_gene_values
 from .colors import COLOR
 
 _STYLE = Path(__file__).parent / "hhlab_style01.mplstyle"
@@ -25,6 +25,8 @@ _STYLE = Path(__file__).parent / "hhlab_style01.mplstyle"
 def get_mutant_models(
     mutation_gene: str,
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
+    *,
+    db_path: DbSource = None,
 ) -> pl.LazyFrame:
     """Return model_ids carrying damaging mutations in *mutation_gene*.
 
@@ -33,11 +35,12 @@ def get_mutant_models(
         gene_type: Determines which impact flags to use.
             ``"suppressor"`` — likely_lof OR tumor_suppressor_high_impact.
             ``"oncogene"``   — hotspot OR oncogene_high_impact OR hess_driver.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         LazyFrame with unique ``model_id`` values for mutant models.
     """
-    muts = scan_mutations().filter(pl.col("hugo_symbol") == mutation_gene)
+    muts = scan_mutations(db_path=db_path).filter(pl.col("hugo_symbol") == mutation_gene)
 
     if gene_type == "suppressor":
         muts = muts.filter(
@@ -59,6 +62,8 @@ def analyse_by_mutation(
     assay: Literal["dependency", "expression"] = "dependency",
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
     min_models: int = 20,
+    *,
+    db_path: DbSource = None,
 ) -> pl.DataFrame:
     """Build a DataFrame comparing *target_gene* values in mutant vs WT models.
 
@@ -68,6 +73,7 @@ def analyse_by_mutation(
         assay: Which assay to pull values from.
         gene_type: Mutation filter mode (see :func:`get_mutant_models`).
         min_models: Minimum mutant models required; raises if below.
+        db_path: Optional DuckDB path override, or a :class:`~depmap_db.Remote`.
 
     Returns:
         DataFrame with columns: ``model_id``, ``oncotree_lineage``,
@@ -76,25 +82,13 @@ def analyse_by_mutation(
     Raises:
         ValueError: If fewer than *min_models* mutant models are found.
     """
-    # assay data
-    data = (
-        scan_gene_effects_wide()
-        if assay == "dependency"
-        else scan_gene_expression_wide()
-    )
-    names = data.collect_schema().names()
-    col = (
-        target_gene
-        if target_gene in names
-        else next(c for c in names if c.startswith(f"{target_gene} ("))
-    )
-
-    models = scan_models().select("model_id", "oncotree_lineage")
-    values = data.select("model_id", pl.col(col)).rename({col: target_gene})
+    # assay data: only the target gene's column is read
+    models = scan_models(db_path=db_path).select("model_id", "oncotree_lineage")
+    values = extract_gene_values(assay, target_gene, db_path=db_path)
 
     # mutant model ids
     mutant_ids_df = get_mutant_models(
-        mutation_gene, gene_type=gene_type
+        mutation_gene, gene_type=gene_type, db_path=db_path
     ).collect()
     n_mutant = mutant_ids_df.height
 
@@ -212,6 +206,8 @@ def mutation_analysis(
     gene_type: Literal["suppressor", "oncogene"] = "suppressor",
     min_models: int = 20,
     figsize: tuple[float, float] | None = None,
+    *,
+    db_path: DbSource = None,
 ) -> plt.Figure:
     """Convenience function: analyse and plot in one step."""
     df = analyse_by_mutation(
@@ -220,6 +216,7 @@ def mutation_analysis(
         assay=assay,
         gene_type=gene_type,
         min_models=min_models,
+        db_path=db_path,
     )
     fig, _ = plot_mutation_comparison(
         df=df,
